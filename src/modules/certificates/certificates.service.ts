@@ -6,6 +6,7 @@ import { GenerateCsrDto } from './dto/generate-csr.dto';
 import { SignCertificateDto } from './dto/sign-certificate.dto';
 import { CryptoService } from '../../shared/crypto/crypto.service';
 import { CaService } from '../ca/ca.service';
+import { AuditService } from '../audit/audit.service';
 import * as forge from 'node-forge';
 
 @Injectable()
@@ -15,6 +16,7 @@ export class CertificatesService {
     private readonly certificateRepository: Repository<CertificateEntity>,
     private readonly cryptoService: CryptoService,
     private readonly caService: CaService,
+    private readonly auditService: AuditService,
   ) {}
 
   async generateCsr(generateCsrDto: GenerateCsrDto) {
@@ -25,6 +27,9 @@ export class CertificatesService {
       generateCsrDto.country,
       keys.privateKey,
     );
+
+    // Audit log for CSR generation
+    await this.auditService.logAction('GENERATE_CSR', 'CSR', null, { commonName: generateCsrDto.commonName });
 
     return {
       csrPem,
@@ -61,14 +66,37 @@ export class CertificatesService {
         ca,
       });
 
-      return await this.certificateRepository.save(certificate);
+      const savedCert = await this.certificateRepository.save(certificate);
+
+      // Audit log for certificate signing
+      await this.auditService.logAction('SIGN_CERTIFICATE', 'CERTIFICATE', savedCert.id, { 
+        commonName: savedCert.commonName,
+        caId: ca.id 
+      });
+
+      return savedCert;
     } catch (error) {
       throw new BadRequestException(`Failed to sign certificate: ${error.message}`);
     }
   }
 
-  async findAll(): Promise<CertificateEntity[]> {
-    return await this.certificateRepository.find({ relations: ['ca'] });
+  async findAll(paginationDto: any): Promise<{ data: CertificateEntity[], total: number, page: number, lastPage: number }> {
+    const { page, limit } = paginationDto;
+    const skip = (page - 1) * limit;
+
+    const [data, total] = await this.certificateRepository.findAndCount({
+      relations: ['ca'],
+      skip,
+      take: limit,
+      order: { createdAt: 'DESC' },
+    });
+
+    return {
+      data,
+      total,
+      page,
+      lastPage: Math.ceil(total / limit),
+    };
   }
 
   async findOne(id: string): Promise<CertificateEntity> {
@@ -79,11 +107,24 @@ export class CertificatesService {
     return cert;
   }
 
+  getDerCertificate(pem: string): Buffer {
+    return this.cryptoService.pemToDer(pem);
+  }
+
   async revoke(id: string, reason: string = 'unspecified'): Promise<CertificateEntity> {
     const cert = await this.findOne(id);
     cert.status = 'revoked';
     cert.revocationReason = reason;
     cert.revokedAt = new Date();
-    return await this.certificateRepository.save(cert);
+    
+    const revokedCert = await this.certificateRepository.save(cert);
+
+    // Audit log for revocation
+    await this.auditService.logAction('REVOKE_CERTIFICATE', 'CERTIFICATE', revokedCert.id, { 
+      serialNumber: revokedCert.serialNumber,
+      reason 
+    });
+
+    return revokedCert;
   }
 }

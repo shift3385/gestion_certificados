@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { CertificateEntity } from '../certificates/entities/certificate.entity';
 import { CaService } from '../ca/ca.service';
 import { CryptoService } from '../../shared/crypto/crypto.service';
+import { AuditService } from '../audit/audit.service';
 
 @Injectable()
 export class RevocationService {
@@ -12,6 +13,7 @@ export class RevocationService {
     private readonly certificateRepository: Repository<CertificateEntity>,
     private readonly caService: CaService,
     private readonly cryptoService: CryptoService,
+    private readonly auditService: AuditService,
   ) {}
 
   async generateCrl(caId: string): Promise<string> {
@@ -28,11 +30,16 @@ export class RevocationService {
       reason: cert.revocationReason,
     }));
 
-    return this.cryptoService.createCrl(
+    const crl = this.cryptoService.createCrl(
       ca.certificatePem,
       caPrivateKeyPem,
       revokedData,
     );
+
+    // Audit log for CRL generation
+    await this.auditService.logAction('GENERATE_CRL', 'CA', ca.id, { revokedCount: revokedData.length });
+
+    return crl;
   }
 
   async checkStatus(serialNumber: string, caId: string): Promise<any> {
