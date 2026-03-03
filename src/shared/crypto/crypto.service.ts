@@ -160,6 +160,12 @@ export class CryptoService {
     return forge.pki.certificateToPem(cert);
   }
 
+  pemToDer(pem: string): Buffer {
+    const cert = forge.pki.certificateFromPem(pem);
+    const der = forge.asn1.toDer(forge.pki.certificateToAsn1(cert)).getBytes();
+    return Buffer.from(der, 'binary');
+  }
+
   private generateSerialNumber(): string {
     return Math.floor(Math.random() * 1000000000).toString();
   }
